@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#173f35">
+<title>Quran Research</title>
+<style>
+:root{--green:#173f35;--green2:#245b4b;--cream:#f7f5ee;--paper:#fffefa;--ink:#202a25;--muted:#6d786f;--line:#e6e6dc;--gold:#b18b4b}
+*{box-sizing:border-box}body{margin:0;background:var(--cream);color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+header{background:var(--green);color:white;padding:28px 18px 25px;text-align:center}
+.brand{font-family:Georgia,serif;font-size:30px;margin:0 0 5px}.sub{font-size:12px;letter-spacing:2px;opacity:.8}
+main{max-width:850px;margin:24px auto;padding:0 16px 48px}
+.panel{background:var(--paper);border:1px solid var(--line);border-radius:18px;padding:18px;box-shadow:0 4px 18px #1a33200b}
+.tabs{display:flex;gap:8px;margin-bottom:16px}.tab{flex:1;border:1px solid var(--line);border-radius:12px;background:white;padding:12px 8px;font-weight:650;color:var(--muted);cursor:pointer}.tab.active{background:var(--green);color:white;border-color:var(--green)}
+label{display:block;font-size:13px;font-weight:650;margin:0 0 8px}
+input{width:100%;border:1px solid #d8ddd4;border-radius:12px;padding:15px;font-size:17px;background:white;color:var(--ink);outline:none}
+input:focus{border-color:var(--green2);box-shadow:0 0 0 3px #245b4b18}
+.hint{color:var(--muted);font-size:12px;line-height:1.5;margin:8px 0 14px}
+.actions{display:flex;gap:9px;flex-wrap:wrap}.btn{border:0;border-radius:11px;padding:12px 17px;background:var(--green);color:white;font-weight:650;cursor:pointer}.btn.secondary{background:#edf1eb;color:var(--green)}
+.status{font-size:13px;color:var(--muted);margin:15px 2px}
+.resulthead{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:22px 2px 12px}.resulthead h2{font-size:17px;margin:0}.count{font-size:12px;color:var(--muted)}
+.result{background:var(--paper);border:1px solid var(--line);border-radius:16px;padding:18px;margin:10px 0}
+.ref{font-size:12px;color:var(--green2);font-weight:700;letter-spacing:.2px;margin-bottom:13px}
+.arabic{font-family:"Noto Naskh Arabic","Amiri","Times New Roman",serif;font-size:27px;line-height:2;text-align:right;direction:rtl;margin:4px 0 12px}
+.translation{font-size:15px;line-height:1.7;color:#414b44}
+.resulttools{display:flex;align-items:center;gap:12px;margin-top:14px}
+.play{border:1px solid #dbe2da;background:#f0f4ef;color:var(--green);border-radius:20px;padding:8px 13px;font-weight:650;cursor:pointer}
+small{color:var(--muted);font-size:11px}
+footer{text-align:center;color:var(--muted);font-size:11px;line-height:1.6;margin:26px 8px}
+.hidden{display:none!important}
+@media(min-width:650px){header{padding:36px 20px}main{margin-top:32px}.panel{padding:24px}}
+</style>
+</head>
+<body>
+<header><h1 class="brand">القرآن الكريم</h1><div class="sub">QURAN RESEARCH</div></header>
+<main>
+<section class="panel">
+  <div class="tabs">
+    <button class="tab active" id="arabicTab">Arabic search</button>
+    <button class="tab" id="englishTab">English translation</button>
+  </div>
+  <label id="searchLabel" for="query">Search an Arabic word or phrase</label>
+  <input id="query" autocomplete="off" placeholder="مثلاً: الصبر" dir="auto">
+  <p class="hint" id="hint">Searches the Arabic Quran text. Diacritics are ignored; this first version searches written word forms, not Arabic roots or morphology.</p>
+  <div class="actions">
+    <button class="btn" id="searchBtn">Search Quran</button>
+    <button class="btn secondary" id="clearBtn">Clear</button>
+  </div>
+</section>
+<div class="status" id="status">Loading Quran text and English translation. The first load may take a little while.</div>
+<div id="resultsArea" class="hidden">
+  <div class="resulthead"><h2>Search results</h2><span class="count" id="count"></span></div>
+  <div id="results"></div>
+</div>
+<footer>
+  Arabic Quran text and English translation are retrieved from AlQuran Cloud (api.alquran.cloud).<br>
+  English translation: Saheeh International. Recitation: Mishary Rashid Alafasy.<br>
+  Please verify Quran text and translation against trusted printed editions. This is an early research prototype.
+</footer>
+</main>
+<script>
+const API="https://api.alquran.cloud/v1";
+let verses=[], mode="arabic", ready=false, currentAudio=null;
+const $=id=>document.getElementById(id);
+function setStatus(s){$("status").textContent=s}
+function cleanArabic(s){
+ return s.normalize("NFD")
+ .replace(/[\u064B-\u065F\u0670\u06D6-\u06ED]/g,"")
+ .replace(/[ٱأإآ]/g,"ا").replace(/ى/g,"ي").replace(/ـ/g,"")
+ .replace(/[^\u0621-\u063A\u0641-\u064A0-9\s]/g," ")
+ .replace(/\s+/g," ").trim();
+}
+async function loadData(){
+ try{
+  const [arRes,enRes]=await Promise.all([
+   fetch(API+"/quran/quran-uthmani"),fetch(API+"/quran/en.sahih")
+  ]);
+  if(!arRes.ok||!enRes.ok)throw new Error("The Quran data service did not respond.");
+  const [ar,en]=await Promise.all([arRes.json(),enRes.json()]);
+  if(ar.code!==200||en.code!==200)throw new Error("Could not load Quran editions.");
+  const englishByNumber=new Map();
+  en.data.surahs.forEach(s=>s.ayahs.forEach(a=>englishByNumber.set(a.number,a.text)));
+  verses=ar.data.surahs.flatMap(s=>s.ayahs.map(a=>({
+   number:a.number, surahNumber:s.number, surahName:s.englishName,
+   arabic:a.text, english:englishByNumber.get(a.number)||"", ayah:a.numberInSurah
+  })));
+  ready=true;setStatus("Ready. Loaded "+verses.length.toLocaleString()+" ayahs. Choose a search type above.");
+ }catch(e){setStatus("Could not load Quran data. Please check your internet connection and refresh. Details: "+e.message)}
+}
+function setMode(next){
+ mode=next;
+ $("arabicTab").classList.toggle("active",mode==="arabic");
+ $("englishTab").classList.toggle("active",mode==="english");
+ $("searchLabel").textContent=mode==="arabic"?"Search an Arabic word or phrase":"Search an English word or phrase";
+ $("query").placeholder=mode==="arabic"?"مثلاً: الصبر":"e.g. patience";
+ $("query").dir=mode==="arabic"?"rtl":"auto";
+ $("hint").textContent=mode==="arabic"
+ ?"Searches the Arabic Quran text. Diacritics are ignored; this first version searches written word forms, not Arabic roots or morphology."
+ :"Searches the Saheeh International English translation. Translation wording differs between translators.";
+ $("resultsArea").classList.add("hidden");$("query").focus();
+}
+function escapeHtml(s){return s.replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+function search(){
+ const q=$("query").value.trim();
+ if(!q){setStatus("Please enter a word or phrase first.");return}
+ if(!ready){setStatus("Quran data is still loading. Please wait.");return}
+ const needle=mode==="arabic"?cleanArabic(q).toLocaleLowerCase():q.toLocaleLowerCase();
+ if(!needle){setStatus("Please enter a searchable word or phrase.");return}
+ const found=verses.filter(v=>{
+  const hay=mode==="arabic"?cleanArabic(v.arabic).toLocaleLowerCase():v.english.toLocaleLowerCase();
+  return hay.includes(needle);
+ });
+ $("results").innerHTML="";
+ $("count").textContent=found.length.toLocaleString()+" ayahs";
+ $("resultsArea").classList.remove("hidden");
+ if(!found.length){$("results").innerHTML='<div class="result">No matching ayahs found. Try another spelling or phrase.</div>';return}
+ const fragment=document.createDocumentFragment();
+ found.forEach(v=>{
+  const card=document.createElement("article");card.className="result";
+  card.innerHTML=`<div class="ref">${escapeHtml(v.surahName)} · ${v.surahNumber}:${v.ayah}</div>
+   <div class="arabic" lang="ar">${escapeHtml(v.arabic)}</div>
+   <div class="translation">${escapeHtml(v.english)}</div>
+   <div class="resulttools"><button class="play" data-audio="${v.number}">▶ Play ayah</button><small>Ayah ${v.number} · Alafasy</small></div>`;
+  fragment.appendChild(card);
+ });
+ $("results").appendChild(fragment);
+}
+$("arabicTab").addEventListener("click",()=>setMode("arabic"));
+$("englishTab").addEventListener("click",()=>setMode("english"));
+$("searchBtn").addEventListener("click",search);
+$("clearBtn").addEventListener("click",()=>{$("query").value="";$("resultsArea").classList.add("hidden");setStatus(ready?"Ready. Enter another search.":"Loading Quran data...")});
+$("query").addEventListener("keydown",e=>{if(e.key==="Enter")search()});
+$("results").addEventListener("click",e=>{
+ const b=e.target.closest("[data-audio]");if(!b)return;
+ const n=b.dataset.audio;
+ if(currentAudio){currentAudio.pause();currentAudio=null}
+ document.querySelectorAll(".play").forEach(x=>x.textContent="▶ Play ayah");
+ const audio=new Audio(`https://cdn.islamic.network/quran/audio/128/ar.alafasy/${n}.mp3`);
+ currentAudio=audio;b.textContent="Ⅱ Playing";audio.play().catch(()=>{b.textContent="▶ Play ayah";setStatus("Audio could not be played. Please try again.")});
+ audio.onended=()=>{b.textContent="▶ Play ayah";currentAudio=null};
+});
+loadData();
+</script>
+</body>
+</html>
