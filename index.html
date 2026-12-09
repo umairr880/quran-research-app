@@ -39,10 +39,11 @@ footer{text-align:center;color:var(--muted);font-size:11px;line-height:1.6;margi
   <div class="tabs">
     <button class="tab active" id="arabicTab">Arabic search</button>
     <button class="tab" id="englishTab">English translation</button>
+    <button class="tab" id="rootTab">Arabic root</button>
   </div>
   <label id="searchLabel" for="query">Search an Arabic word or phrase</label>
   <input id="query" autocomplete="off" placeholder="مثلاً: الصبر" dir="auto">
-  <p class="hint" id="hint">Searches the Arabic Quran text. Diacritics are ignored; this first version searches written word forms, not Arabic roots or morphology.</p>
+  <p class="hint" id="hint">Searches the Arabic Quran text. Diacritics are ignored.</p>
   <div class="actions">
     <button class="btn" id="searchBtn">Search Quran</button>
     <button class="btn secondary" id="clearBtn">Clear</button>
@@ -62,12 +63,13 @@ footer{text-align:center;color:var(--muted);font-size:11px;line-height:1.6;margi
 <footer>
   Arabic Quran text and Saheeh International English translation are retrieved from AlQuran Cloud.<br>
   Recitation: Mahmoud Khalil Al-Husary, Murattal, via MP3Quran API.<br>
+  Morphology/root annotations: <a href="https://corpus.quran.com/" target="_blank" rel="noopener">Quranic Arabic Corpus</a> (version 0.4; derived root index). See its <a href="https://corpus.quran.com/download/" target="_blank" rel="noopener">terms of use</a>.<br>
   Please verify Quran text and translation against trusted printed editions. Audio timing data is supplied by the audio service and may need verification.
 </footer>
 </main>
 <script>
 const API="https://api.alquran.cloud/v1";
-let verses=[], mode="arabic", ready=false;
+let verses=[], mode="arabic", ready=false, rootIndex={}, rootReady=false;
 const player=document.getElementById("player");
 const audioCache=new Map();
 let activePlaybackToken=0, activeEndSeconds=null;
@@ -94,34 +96,56 @@ async function loadData(){
    number:a.number, surahNumber:s.number, surahName:s.englishName,
    arabic:a.text, english:englishByNumber.get(a.number)||"", ayah:a.numberInSurah
   })));
-  ready=true;setStatus("Ready. Loaded "+verses.length.toLocaleString()+" ayahs. Choose a search type above.");
+  ready=true;
+  try{
+   const rootRes=await fetch("./root-index.json");
+   if(!rootRes.ok)throw new Error("Root index file not found.");
+   const rootJson=await rootRes.json();
+   rootIndex=rootJson.roots||{};rootReady=true;
+  }catch(rootError){rootReady=false;console.warn("Root search index could not be loaded:",rootError)}
+  setStatus("Ready. Loaded "+verses.length.toLocaleString()+" ayahs. Choose a search type above.");
  }catch(e){setStatus("Could not load Quran data. Please check your internet connection and refresh. Details: "+e.message)}
 }
 function setMode(next){
  mode=next;
  $("arabicTab").classList.toggle("active",mode==="arabic");
  $("englishTab").classList.toggle("active",mode==="english");
- $("searchLabel").textContent=mode==="arabic"?"Search an Arabic word or phrase":"Search an English word or phrase";
- $("query").placeholder=mode==="arabic"?"مثلاً: الصبر":"e.g. patience";
- $("query").dir=mode==="arabic"?"rtl":"auto";
+ $("rootTab").classList.toggle("active",mode==="root");
+ $("searchLabel").textContent=mode==="arabic"?"Search an Arabic word or phrase":mode==="english"?"Search an English word or phrase":"Search an Arabic root";
+ $("query").placeholder=mode==="arabic"?"مثلاً: الصبر":mode==="english"?"e.g. patience":"مثلاً: غفر";
+ $("query").dir=mode==="english"?"auto":"rtl";
  $("hint").textContent=mode==="arabic"
- ?"Searches the Arabic Quran text. Diacritics are ignored; this first version searches written word forms, not Arabic roots or morphology."
- :"Searches the Saheeh International English translation. Translation wording differs between translators.";
+ ?"Searches written Arabic words and phrases in the Quran. Diacritics are ignored."
+ :mode==="english"
+ ?"Searches the Saheeh International English translation. Translation wording differs between translators."
+ :"Enter the root in Arabic letters, without spaces or vowel marks (for example غفر). Matches are based on the Quranic Arabic Corpus morphology annotations, not a simple spelling guess.";
  $("resultsArea").classList.add("hidden");$("query").focus();
 }
 function escapeHtml(s){return s.replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
 function search(){
  const q=$("query").value.trim();
- if(!q){setStatus("Please enter a word or phrase first.");return}
+ if(!q){setStatus("Please enter a word, phrase, or root first.");return}
  if(!ready){setStatus("Quran data is still loading. Please wait.");return}
- const needle=mode==="arabic"?cleanArabic(q).toLocaleLowerCase():q.toLocaleLowerCase();
- if(!needle){setStatus("Please enter a searchable word or phrase.");return}
- const found=verses.filter(v=>{
-  const hay=mode==="arabic"?cleanArabic(v.arabic).toLocaleLowerCase():v.english.toLocaleLowerCase();
-  return hay.includes(needle);
- });
+ let found=[];
+ if(mode==="root"){
+  if(!rootReady){setStatus("The root index could not be loaded. Please refresh the page and try again.");return}
+  const root=cleanArabic(q).replace(/\\s/g,"");
+  if(!root){setStatus("Please enter an Arabic root.");return}
+  const locations=rootIndex[root];
+  if(!locations){$("results").innerHTML='<div class="result">This root was not found in the Quranic Arabic Corpus index. Check the spelling and try again.</div>';$("count").textContent="0 ayahs";$("resultsArea").classList.remove("hidden");return}
+  const verseMap=new Map(verses.map(v=>[v.surahNumber+":"+v.ayah,v]));
+  found=locations.map(loc=>verseMap.get(loc.s+":"+loc.a)).filter(Boolean);
+  $("count").textContent=found.length.toLocaleString()+" ayahs · root "+escapeHtml(root);
+ }else{
+  const needle=mode==="arabic"?cleanArabic(q).toLocaleLowerCase():q.toLocaleLowerCase();
+  if(!needle){setStatus("Please enter a searchable word or phrase.");return}
+  found=verses.filter(v=>{
+   const hay=mode==="arabic"?cleanArabic(v.arabic).toLocaleLowerCase():v.english.toLocaleLowerCase();
+   return hay.includes(needle);
+  });
+  $("count").textContent=found.length.toLocaleString()+" ayahs";
+ }
  $("results").innerHTML="";
- $("count").textContent=found.length.toLocaleString()+" ayahs";
  $("resultsArea").classList.remove("hidden");
  if(!found.length){$("results").innerHTML='<div class="result">No matching ayahs found. Try another spelling or phrase.</div>';return}
  const fragment=document.createDocumentFragment();
@@ -137,6 +161,7 @@ function search(){
 }
 $("arabicTab").addEventListener("click",()=>setMode("arabic"));
 $("englishTab").addEventListener("click",()=>setMode("english"));
+$("rootTab").addEventListener("click",()=>setMode("root"));
 $("searchBtn").addEventListener("click",search);
 $("clearBtn").addEventListener("click",()=>{$("query").value="";$("resultsArea").classList.add("hidden");setStatus(ready?"Ready. Enter another search.":"Loading Quran data...")});
 $("query").addEventListener("keydown",e=>{if(e.key==="Enter")search()});
