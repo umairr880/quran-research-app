@@ -20,8 +20,12 @@ input:focus{border-color:var(--green2);box-shadow:0 0 0 3px #245b4b18}
 .actions{display:flex;gap:9px;flex-wrap:wrap}.btn{border:0;border-radius:11px;padding:12px 17px;background:var(--green);color:white;font-weight:650;cursor:pointer}.btn.secondary{background:#edf1eb;color:var(--green)}
 .status{font-size:13px;color:var(--muted);margin:15px 2px}
 .resulthead{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:22px 2px 12px}.resulthead h2{font-size:17px;margin:0}.count{font-size:12px;color:var(--muted)}
-.result{background:var(--paper);border:1px solid var(--line);border-radius:16px;padding:18px;margin:10px 0}
+.result{background:var(--paper);border:1px solid var(--line);border-radius:16px;padding:18px;margin:10px 0;transition:background .2s,border-color .2s,box-shadow .2s}
+.result.is-playing{background:#edf5ef;border:2px solid var(--green2);box-shadow:0 0 0 3px #245b4b18}
+.result.is-playing .ref::after{content:"  ·  NOW PLAYING";display:inline-block;color:#fff;background:var(--green2);border-radius:5px;padding:3px 6px;margin-left:6px;font-size:10px;letter-spacing:.3px}
 .ref{font-size:12px;color:var(--green2);font-weight:700;letter-spacing:.2px;margin-bottom:13px}
+.keyword-hit{background:#ffe08a;color:#382900;border-radius:4px;padding:0 2px;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+.translation .keyword-hit{background:#ffe08a;color:#382900}
 .arabic{font-family:"Noto Naskh Arabic","Amiri","Times New Roman",serif;font-size:27px;line-height:2;text-align:right;direction:rtl;margin:4px 0 12px}
 .translation{font-size:15px;line-height:1.7;color:#414b44}
 .resulttools{display:flex;align-items:center;gap:12px;margin-top:14px}
@@ -76,6 +80,8 @@ const audioCache=new Map();
 let activePlaybackToken=0, activeEndSeconds=null, searchResults=[], playbackQueue=[], playbackQueueIndex=-1, queueActive=false;
 const $=id=>document.getElementById(id);
 function setStatus(s){$("status").textContent=s}
+function clearPlayingHighlight(){document.querySelectorAll(".result.is-playing").forEach(card=>card.classList.remove("is-playing"))}
+function highlightPlayingAyah(button){clearPlayingHighlight();const card=button.closest(".result");if(card)card.classList.add("is-playing")}
 function cleanArabic(s){
  return s.normalize("NFD")
  .replace(/[\u064B-\u065F\u0670\u06D6-\u06ED]/g,"")
@@ -123,8 +129,33 @@ function setMode(next){
  $("resultsArea").classList.add("hidden");$("query").focus();
 }
 function escapeHtml(s){return s.replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+// Highlight exact searched text while preserving the original Quran/translation spelling.
+function highlightMatches(text, query, isArabic){
+ if(!query || mode==="root") return escapeHtml(text);
+ const source=String(text);
+ let normalized="", starts=[], ends=[];
+ for(let i=0;i<source.length;){
+  const cp=source.codePointAt(i), ch=String.fromCodePoint(cp), next=i+ch.length;
+  let part=isArabic?cleanArabic(ch):ch.toLocaleLowerCase();
+  // Arabic combining marks and tatweel can normalize to an empty string.
+  for(const outChar of part){normalized+=outChar;starts.push(i);ends.push(next);}
+  i=next;
+ }
+ const needle=isArabic?cleanArabic(query):query.toLocaleLowerCase();
+ if(!needle)return escapeHtml(source);
+ let html="", cursor=0, searchFrom=0, foundAny=false;
+ while(true){
+  const at=normalized.indexOf(needle,searchFrom); if(at<0)break;
+  const start=starts[at], end=ends[at+needle.length-1];
+  if(start<cursor){searchFrom=at+needle.length;continue;}
+  html+=escapeHtml(source.slice(cursor,start))+`<mark class="keyword-hit">${escapeHtml(source.slice(start,end))}</mark>`;
+  cursor=end;searchFrom=at+needle.length;foundAny=true;
+ }
+ return foundAny?html+escapeHtml(source.slice(cursor)):escapeHtml(source);
+}
 function search(){
  const q=$("query").value.trim();
+ clearPlayingHighlight();
  if(!q){setStatus("Please enter a word, phrase, or root first.");return}
  if(!ready){setStatus("Quran data is still loading. Please wait.");return}
  let found=[];
@@ -153,9 +184,10 @@ function search(){
  const fragment=document.createDocumentFragment();
  found.forEach(v=>{
   const card=document.createElement("article");card.className="result";
+  const isArabicSearch=mode==="arabic", isEnglishSearch=mode==="english";
   card.innerHTML=`<div class="ref">${escapeHtml(v.surahName)} · ${v.surahNumber}:${v.ayah}</div>
-   <div class="arabic" lang="ar">${escapeHtml(v.arabic)}</div>
-   <div class="translation">${escapeHtml(v.english)}</div>
+   <div class="arabic" lang="ar">${isArabicSearch?highlightMatches(v.arabic,q,true):escapeHtml(v.arabic)}</div>
+   <div class="translation">${isEnglishSearch?highlightMatches(v.english,q,false):escapeHtml(v.english)}</div>
    <div class="resulttools"><button class="play" data-surah="${v.surahNumber}" data-ayah="${v.ayah}">▶ Play ayah</button><small>Ayah ${v.number} · Al-Husary</small></div>`;
   fragment.appendChild(card);
  });
@@ -185,6 +217,7 @@ async function playAyah(button,fromQueue=false){
  if(!fromQueue){queueActive=false;playbackQueue=[];playbackQueueIndex=-1;}
  const surah=Number(button.dataset.surah),ayah=Number(button.dataset.ayah);
  const token=++activePlaybackToken;
+ clearPlayingHighlight();
  document.querySelectorAll(".play").forEach(x=>x.textContent="▶ Play ayah");
  button.textContent="Loading…";
  $("audioStatus").textContent="Loading Sheikh Al-Husary’s Murattal recording and ayah position…";
@@ -213,6 +246,7 @@ async function playAyah(button,fromQueue=false){
   player.currentTime=startMs/1000;
   await player.play();
   button.textContent="Ⅱ Playing";
+  highlightPlayingAyah(button);
   $("audioStatus").textContent="Playing Al-Husary · Surah "+surah+", Ayah "+ayah+".";
  }catch(error){
   if(token!==activePlaybackToken)return;
@@ -222,7 +256,7 @@ async function playAyah(button,fromQueue=false){
 }
 function stopAllPlayback(message="Playback stopped."){
  queueActive=false;playbackQueue=[];playbackQueueIndex=-1;activePlaybackToken++;activeEndSeconds=null;
- player.pause();document.querySelectorAll(".play").forEach(x=>x.textContent="▶ Play ayah");
+ clearPlayingHighlight();player.pause();document.querySelectorAll(".play").forEach(x=>x.textContent="▶ Play ayah");
  $("audioStatus").textContent=message;
 }
 function playAllMatching(){
@@ -255,6 +289,7 @@ player.addEventListener("timeupdate",()=>{
 player.addEventListener("pause",()=>{
  if(activeEndSeconds!==null&&!player.ended&&player.currentTime<activeEndSeconds){
   document.querySelectorAll(".play").forEach(x=>x.textContent="▶ Play ayah");
+  clearPlayingHighlight();
  }
 });
 $("results").addEventListener("click",e=>{
