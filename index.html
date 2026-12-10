@@ -52,6 +52,7 @@ footer{text-align:center;color:var(--muted);font-size:11px;line-height:1.6;margi
 <div class="status" id="status">Loading Quran text and English translation. The first load may take a little while.</div>
 <div id="resultsArea" class="hidden">
   <div class="resulthead"><h2>Search results</h2><span class="count" id="count"></span></div>
+  <div class="actions" id="queueControls" style="margin:0 2px 12px"><button class="btn" id="playAllBtn" type="button">▶ Play all matching ayahs</button><button class="btn secondary" id="stopAllBtn" type="button">■ Stop</button></div>
   <div id="results"></div>
 </div>
 <section class="panel" style="margin-top:16px">
@@ -72,7 +73,7 @@ const API="https://api.alquran.cloud/v1";
 let verses=[], mode="arabic", ready=false, rootIndex={}, rootReady=false;
 const player=document.getElementById("player");
 const audioCache=new Map();
-let activePlaybackToken=0, activeEndSeconds=null;
+let activePlaybackToken=0, activeEndSeconds=null, searchResults=[], playbackQueue=[], playbackQueueIndex=-1, queueActive=false;
 const $=id=>document.getElementById(id);
 function setStatus(s){$("status").textContent=s}
 function cleanArabic(s){
@@ -129,7 +130,7 @@ function search(){
  let found=[];
  if(mode==="root"){
   if(!rootReady){setStatus("The root index could not be loaded. Please refresh the page and try again.");return}
-  const root=cleanArabic(q).replace(/\\s/g,"");
+  const root=cleanArabic(q).replace(/\s/g,"");
   if(!root){setStatus("Please enter an Arabic root.");return}
   const locations=rootIndex[root];
   if(!locations){$("results").innerHTML='<div class="result">This root was not found in the Quranic Arabic Corpus index. Check the spelling and try again.</div>';$("count").textContent="0 ayahs";$("resultsArea").classList.remove("hidden");return}
@@ -146,6 +147,7 @@ function search(){
   $("count").textContent=found.length.toLocaleString()+" ayahs";
  }
  $("results").innerHTML="";
+ searchResults=found.slice();playbackQueue=[];playbackQueueIndex=-1;queueActive=false;
  $("resultsArea").classList.remove("hidden");
  if(!found.length){$("results").innerHTML='<div class="result">No matching ayahs found. Try another spelling or phrase.</div>';return}
  const fragment=document.createDocumentFragment();
@@ -179,7 +181,8 @@ async function getHusarySurahAudio(surahNumber){
  if(!audioUrl||!Array.isArray(rows))throw new Error("The audio service returned incomplete audio or timing information.");
  const item={audioUrl,rows};audioCache.set(surahNumber,item);return item;
 }
-async function playAyah(button){
+async function playAyah(button,fromQueue=false){
+ if(!fromQueue){queueActive=false;playbackQueue=[];playbackQueueIndex=-1;}
  const surah=Number(button.dataset.surah),ayah=Number(button.dataset.ayah);
  const token=++activePlaybackToken;
  document.querySelectorAll(".play").forEach(x=>x.textContent="▶ Play ayah");
@@ -217,11 +220,36 @@ async function playAyah(button){
   $("audioStatus").textContent=error.message+" You can retry, or tell me so we can troubleshoot the source.";
  }
 }
+function stopAllPlayback(message="Playback stopped."){
+ queueActive=false;playbackQueue=[];playbackQueueIndex=-1;activePlaybackToken++;activeEndSeconds=null;
+ player.pause();document.querySelectorAll(".play").forEach(x=>x.textContent="▶ Play ayah");
+ $("audioStatus").textContent=message;
+}
+function playAllMatching(){
+ if(!searchResults.length){$("audioStatus").textContent="Search for ayahs first.";return;}
+ stopAllPlayback("Preparing to play all matching ayahs…");
+ playbackQueue=searchResults.slice();playbackQueueIndex=0;queueActive=true;
+ playQueueItem();
+}
+function playQueueItem(){
+ if(!queueActive)return;
+ if(playbackQueueIndex>=playbackQueue.length){
+  queueActive=false;playbackQueue=[];playbackQueueIndex=-1;
+  $("audioStatus").textContent="Finished playing all matching ayahs.";return;
+ }
+ const v=playbackQueue[playbackQueueIndex];
+ const button=[...document.querySelectorAll(".play")].find(b=>Number(b.dataset.surah)===v.surahNumber&&Number(b.dataset.ayah)===v.ayah);
+ if(!button){playbackQueueIndex++;playQueueItem();return;}
+ playAyah(button,true);
+}
+$("playAllBtn").addEventListener("click",playAllMatching);
+$("stopAllBtn").addEventListener("click",()=>stopAllPlayback());
 player.addEventListener("timeupdate",()=>{
  if(activeEndSeconds!==null&&player.currentTime>=activeEndSeconds){
   player.pause();activeEndSeconds=null;
   document.querySelectorAll(".play").forEach(x=>x.textContent="▶ Play ayah");
-  $("audioStatus").textContent="Ayah finished.";
+  if(queueActive){playbackQueueIndex++;playQueueItem();}
+  else $("audioStatus").textContent="Ayah finished.";
  }
 });
 player.addEventListener("pause",()=>{
